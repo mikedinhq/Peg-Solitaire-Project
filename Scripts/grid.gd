@@ -2,12 +2,18 @@ extends Control
 
 @onready var game_over_panel: Control = $"../GameOverPanel"
 @onready var autoplay_button: Button = $"../Autoplay"
-@onready var replay_button = $"../GameOverPanel/Replay"
+@onready var play_again_button = $"../GameOverPanel/Play_again"
 @onready var peg_label = $"../GameOverPanel/Pegs"
+@onready var playback = $"../Playback"
+@onready var save_dialog = $"../SaveDialog"
+@onready var load_dialog = $"../LoadDialog"
+@onready var base_control = $".."
+@onready var delay = $"../Replayer/Delay"
 @export var button_size := Vector2(32, 32)
 @export var spacing := Vector2(8, 8)
-var buttons: Dictionary = {}
 
+var buttons: Dictionary = {}
+var default_size = 5
 var model := BoardModel.new()
 var valid_targets: Array[Vector2i] = []
 var highlighted: Array[Vector2i] = []
@@ -15,6 +21,12 @@ var highlighted: Array[Vector2i] = []
 var selected := Vector2i(-100, -100)   
 
 var autoplay_timer: Timer
+
+var move_history: Array = []
+var _suppress_history := false
+var _current_type := "English"
+var _current_size := 5
+const REPLAY_DIR := "user://Saved_Plays"
 
 # configure setup
 func make_board(cells: Array[Vector2i], size: int, layout: String = 'rect') -> void:
@@ -54,11 +66,14 @@ func make_board(cells: Array[Vector2i], size: int, layout: String = 'rect') -> v
 
 # interfaces with the drop down menu on control.gd/the GUI script
 func _choose_board(type, size) -> void:
-	match type:
-		'English': make_board(BoardShapes.english_board(size), size)
-		'Hexagon': make_board(BoardShapes.hexagon_board(size), size, 'hex')
-		'Diamond': make_board(BoardShapes.diamond_board(size), size)
-		_: print("Unknown board type or WIP board type")
+	if type == null or size == null:
+		make_board(BoardShapes.english_board(default_size), default_size)
+	else:
+		match type:
+			'English': make_board(BoardShapes.english_board(size), size)
+			'Hexagon': make_board(BoardShapes.hexagon_board(size), size, 'hex')
+			'Diamond': make_board(BoardShapes.diamond_board(size), size)
+			_: print("Unknown board type or WIP board type")
 
 # erase board
 func delete_board() -> void:
@@ -161,6 +176,7 @@ func _apply_move(move: Array) -> void:
 	update_cell_visual(from_cell)
 	update_cell_visual(mid_cell)
 	update_cell_visual(to_cell)
+	move_history.append([from_cell, to_cell])
 
 func randomize_board(probability):
 	clear_selection()
@@ -169,11 +185,12 @@ func randomize_board(probability):
 		update_cell_visual(cell)
 
 func new_game(type: String, size: int) -> void:
+	move_history.clear()
 	delete_board()
 	_choose_board(type, size)
 
-func replay_function(type: String, size: int):
-	replay_button.set_pressed_no_signal(false)
+func play_again(type: String, size: int):
+	play_again_button.set_pressed_no_signal(false)
 	game_over_panel.hide()
 	new_game(type, size)
 
@@ -210,9 +227,140 @@ func _reset_toggle(cell: Vector2i) -> void:
 	if btn:
 		btn.set_pressed_no_signal(false)
 
+func replay_now(delay: float, board_type: String, board_size: int, moves: Array, is_replaying: bool) -> void:
+	replay_moves(delay, base_control.board_type, base_control.board_size, moves, true)
+	playback.toggled = false
+	playback.text = "Playback"
+	
+func replay_moves(delay: float, board_type: String, board_size: int, moves: Array, is_replaying: bool) -> void:
+	if moves.is_empty():
+		return
+	if is_replaying:
+		# don't append to move_history while replaying, or the replay doubles itself
+		_suppress_history = true
+	new_game(board_type, board_size)
+	for move in moves:
+		_apply_move(move)
+		_reset_toggle(move[0])
+		_reset_toggle(move[1])
+		_handle_game_over()
+		await get_tree().create_timer(delay).timeout
+	_suppress_history = false
+
+var _dialog_mode: String = "save"   # "save" or "load"
+
+func _on_replay_file_selected(path: String) -> void:
+	if _dialog_mode == "save":
+		_write_replay(path)
+	else:
+		_read_replay(path)
+
+func _write_replay(path: String) -> void:
+	var data := []
+	for m in move_history:
+		data.append([[m[0].x, m[0].y], [m[1].x, m[1].y]])
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		push_error("Could not open %s for writing (err %d)" % [path, FileAccess.get_open_error()])
+		return
+	f.store_string(JSON.stringify(data))
+	f.close()
+	print("Saved replay to ", path)
+
+func _read_replay(path: String) -> void:
+	var text := FileAccess.get_file_as_string(path)
+	if text.is_empty():
+		push_error("Could not read %s" % path)
+		return
+	var parsed = JSON.parse_string(text)
+	if parsed == null:
+		push_error("Invalid replay JSON in %s" % path)
+		return
+	var moves := []
+	for m in parsed:
+		moves.append([Vector2i(m[0][0], m[0][1]), Vector2i(m[1][0], m[1][1])])
+	replay_moves(delay.wait_time, base_control.board_type, base_control.board_size, moves, true)
+
+func _on_replay_load_path_chosen(path: String) -> void:
+	var text := FileAccess.get_file_as_string(path)
+	if text.is_empty():
+		push_error("Could not read %s" % path)
+		return
+	var parsed = JSON.parse_string(text)
+	if parsed == null:
+		push_error("Invalid replay JSON in %s" % path)
+		return
+	var moves := []
+	for m in parsed:
+		moves.append([Vector2i(m[0][0], m[0][1]), Vector2i(m[1][0], m[1][1])])
+	if moves.is_empty():
+		return
+	#                       delay,          board_type,   moves,  board_size,      is_replaying
+	replay_moves(delay.wait_time, base_control.board_type, base_control.board_size, moves, true)
+
+func save_replay() -> void:
+	if move_history.is_empty():
+		push_warning("Nothing to save")
+		return
+	save_dialog.popup_centered()
+
+func load_replay() -> void:
+	load_dialog.popup_centered()
+
+func _on_save_path_chosen(path: String) -> void:
+	var data := []
+	for m in move_history:
+		data.append([[m[0].x, m[0].y], [m[1].x, m[1].y]])
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		push_error("Could not open %s for writing (err %d)" % [path, FileAccess.get_open_error()])
+		return
+	f.store_string(JSON.stringify(data))
+	f.close()
+	print("Saved replay to ", path)
+
+func _on_load_path_chosen(path: String) -> void:
+	var text := FileAccess.get_file_as_string(path)
+	if text.is_empty():
+		push_error("Could not read %s" % path)
+		return
+	var parsed = JSON.parse_string(text)
+	if parsed == null:
+		push_error("Invalid replay JSON in %s" % path)
+		return
+	var moves := []
+	for m in parsed:
+		moves.append([Vector2i(m[0][0], m[0][1]), Vector2i(m[1][0], m[1][1])])
+	if moves.is_empty():
+		push_warning("Replay has no moves")
+		return
+	#_current_type = type
+	#_current_size = size
+	replay_moves(0.3, _current_type, _current_size, moves, true)
+
+func _ensure_replay_dir() -> void:
+	if not DirAccess.dir_exists_absolute(REPLAY_DIR):
+		DirAccess.make_dir_recursive_absolute(REPLAY_DIR)
+
 func _ready() -> void:
 	# Setup a timer for autoplay
 	autoplay_timer = Timer.new()
 	autoplay_timer.wait_time = 0.5 # Half a second between moves
 	autoplay_timer.timeout.connect(_on_autoplay_tick)
 	add_child(autoplay_timer)
+	
+	_ensure_replay_dir()
+	
+	save_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	save_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+	save_dialog.current_dir = ProjectSettings.globalize_path(REPLAY_DIR)
+	save_dialog.current_file = "replay.json"
+	save_dialog.add_filter("*.json", "Replay files")
+	save_dialog.file_selected.connect(_on_save_path_chosen)
+
+	load_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	load_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	load_dialog.current_dir = ProjectSettings.globalize_path(REPLAY_DIR)
+	load_dialog.add_filter("*.json", "Replay files")
+	load_dialog.file_selected.connect(_on_load_path_chosen)
+	
