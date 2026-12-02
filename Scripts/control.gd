@@ -21,8 +21,10 @@ func _on_new_game_pressed() -> void:
 	board.new_game(board_type, board_size)
 	
 func _on_randomize_pressed() -> void:
-	print("randomized button pressed")
 	board.randomize_board(30)
+
+func _on_rand_spor_toggled(toggled_on: bool) -> void:
+	board.randomize_sporadically(toggled_on)
 
 func _on_autoplay_toggled(toggled_on: bool) -> void:
 	if toggled_on:
@@ -37,9 +39,12 @@ func _on_play_again_pressed() -> void:
 	board.play_again(board_type, board_size)
 
 func _on_playback_toggled(toggled_on: bool) -> void:
-	print(toggled_on)
-	board.replay_moves(delay.wait_time, board_type, board_size, board.move_history.duplicate(), true)
-	play_button.text = "Playing Back..." if toggled_on else "Play"
+	if board.event_history.is_empty():
+		play_button.button_pressed = false
+		return
+	if toggled_on == false:
+		return
+	board.replay_moves(delay.wait_time, board_type, board_size, board.event_history.duplicate())
 
 func _on_save_replay_pressed() -> void:
 	board.save_replay()

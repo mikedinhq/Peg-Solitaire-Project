@@ -85,16 +85,14 @@ func execute_move(from: Vector2i, to: Vector2i) -> void:
 	set_empty(mid_cell(from, to))
 	set_filled(to)
 
-func randomize_cells(probability) -> void:
-	
-	# chance to be filled/empty
+func randomize_cells(probability: int, rng_seed: int = -1) -> void:
+	if rng_seed != -1:
+		seed(rng_seed)          # reseed global RNG before drawing
 	for cell in get_board_cells():
 		if randi_range(1, 100) >= probability:
 			set_filled(cell)
 		else:
 			set_empty(cell)
-			
-	# at least 1 cell is empty when Prob = 100
 	if not board_cells.is_empty():
 		set_empty(board_cells.pick_random())
 
