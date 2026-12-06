@@ -4,12 +4,13 @@ extends Control
 @onready var autoplay_button: Button = $"../Autoplay"
 @onready var play_again_button = $"../GameOverPanel/Play_again"
 @onready var peg_label = $"../GameOverPanel/Pegs"
-@onready var playback = $"../Playback"
+@onready var playback_button = $"../Playback"
 @onready var save_dialog = $"../SaveDialog"
 @onready var load_dialog = $"../LoadDialog"
 @onready var base_control = $".."
-@onready var delay = $"../Replayer/Delay"
+@onready var delay = $"../Replay_Manager/Delay"
 @onready var rand_spor_button = $"../Rand_Spor"
+@onready var replay_manager: ReplayManager = $"../Replay_Manager"
 @export var button_size := Vector2(32, 32)
 @export var spacing := Vector2(8, 8)
 
@@ -20,15 +21,20 @@ var valid_targets: Array[Vector2i] = []
 var highlighted: Array[Vector2i] = []
 # (-100,-100) = nothing on the board selected will need to be bigger if board size has it
 var selected := Vector2i(-100, -100)   
-
-var autoplay_timer: Timer
-
-var event_history: Array = []
-var _suppress_history := false
-const REPLAY_DIR := "user://Saved_Plays"
-
 var _sporadic_active := false
 var _sporadic_timer: Timer
+var autoplay_timer: Timer
+
+func _ready() -> void:
+	autoplay_timer = Timer.new()
+	autoplay_timer.wait_time = 0.5
+	autoplay_timer.timeout.connect(_on_autoplay_tick)
+	add_child(autoplay_timer)
+
+	replay_manager.replay_requested.connect(_on_replay_requested)
+
+func _on_replay_requested(delay: float, type: String, size: int, events: Array) -> void:
+	replay_events(delay, type, size, events)
 
 # configure setup
 func make_board(cells: Array[Vector2i], size: int, layout: String = 'rect') -> void:
@@ -178,51 +184,15 @@ func _apply_move(move: Array) -> void:
 	update_cell_visual(from_cell)
 	update_cell_visual(mid_cell)
 	update_cell_visual(to_cell)
-	if not _suppress_history:
-		event_history.append({
+	if not replay_manager._suppress_history:
+		replay_manager.event_history.append({
 			"type": "move",
 			"from": [from_cell.x, from_cell.y],
 			"to": [to_cell.x, to_cell.y],
 		})
 
-# in randomize_board:
-func randomize_board(probability: int) -> void:
-	clear_selection()
-	var rng_seed := randi()               # pick a seed now
-	if not _suppress_history:
-		event_history.append({
-			"type": "randomize",
-			"probability": probability,
-			"seed": rng_seed
-		})
-	model.randomize_cells(probability, rng_seed)
-	for cell in model.get_board_cells():
-		update_cell_visual(cell)
-
-func randomize_sporadically(toggled: bool) -> void:
-	randomize_board(30)
-	_sporadic_active = toggled
-	if toggled:
-		if _sporadic_timer == null:
-			_sporadic_timer = Timer.new()
-			_sporadic_timer.wait_time = 7.0
-			_sporadic_timer.timeout.connect(_on_sporadic_tick)
-			add_child(_sporadic_timer)
-		_sporadic_timer.start()
-	else:
-		if _sporadic_timer: _sporadic_timer.stop()
-
-func _on_sporadic_tick() -> void:
-	if not _sporadic_active: return
-	if model.is_game_over():
-		_sporadic_active = false
-		rand_spor_button.set_pressed_no_signal(false)
-		_handle_game_over()
-		return
-	randomize_board(30)
-
 func new_game(type: String, size: int) -> void:
-	event_history.clear()
+	replay_manager.event_history.clear()
 	delete_board()
 	_choose_board(type, size)
 
@@ -264,12 +234,50 @@ func _handle_game_over() -> void:
 func _reset_toggle(cell: Vector2i) -> void:
 	var btn = get_button(cell)
 	if btn: btn.set_pressed_no_signal(false)
+
+
+# in randomize_board:
+func randomize_board(probability: int) -> void:
+	clear_selection()
+	var rng_seed := randi()               # pick a seed now
+	if not replay_manager._suppress_history:
+		replay_manager.event_history.append({
+			"type": "randomize",
+			"probability": probability,
+			"seed": rng_seed
+		})
+	model.randomize_cells(probability, rng_seed)
+	for cell in model.get_board_cells():
+		update_cell_visual(cell)
+
+func randomize_sporadically(toggled: bool) -> void:
+	randomize_board(30)
+	_sporadic_active = toggled
+	if toggled:
+		if _sporadic_timer == null:
+			_sporadic_timer = Timer.new()
+			_sporadic_timer.wait_time = base_control.timer
+			_sporadic_timer.timeout.connect(_on_sporadic_tick)
+			add_child(_sporadic_timer)
+		_sporadic_timer.start()
+	else:
+		if _sporadic_timer: _sporadic_timer.stop()
+
+func _on_sporadic_tick() -> void:
+	if not _sporadic_active: return
+	if model.is_game_over():
+		_sporadic_active = false
+		rand_spor_button.set_pressed_no_signal(false)
+		_handle_game_over()
+		return
+	randomize_board(30)
 	
-func replay_moves(delay: float, type: String, size: int, events: Array) -> void:
-	playback.text = "Playing back moves..."
+func replay_events(delay: float, type: String, size: int, events: Array) -> void:
+	game_over_panel.hide()
+	playback_button.text = "Playing back..."
 	if events.is_empty():
 		return
-	_suppress_history = true
+	replay_manager.begin_suppress()
 	delete_board()
 	_choose_board(type, size)
 	for ev in events:
@@ -289,73 +297,6 @@ func replay_moves(delay: float, type: String, size: int, events: Array) -> void:
 			_:
 				push_warning("Unknown replay event: %s" % str(ev))
 		_handle_game_over()
+		playback_button.text = "Playback"
 		await get_tree().create_timer(delay).timeout
-	_suppress_history = false
-	playback.text = "Playback"
-
-var _dialog_mode: String = "save"   # "save" or "load"
-
-func save_replay() -> void:
-	if event_history.is_empty():
-		push_warning("Nothing to save")
-		return
-	save_dialog.popup_centered()
-
-func load_replay() -> void:
-	load_dialog.popup_centered()
-
-func _on_save_path_chosen(path: String) -> void:
-	var payload := {
-		"type": base_control.board_type,
-		"size": base_control.board_size,
-		"events": event_history,
-	}
-	var f := FileAccess.open(path, FileAccess.WRITE)
-	if f == null:
-		push_error("Could not open %s for writing (err %d)" % [path, FileAccess.get_open_error()])
-		return
-	f.store_string(JSON.stringify(payload, "\t"))
-	f.close()
-	print("Saved replay (%d events) to %s" % [event_history.size(), path])
-
-func _on_load_path_chosen(path: String) -> void:
-	var text := FileAccess.get_file_as_string(path)
-	if text.is_empty():
-		push_error("Could not read %s" % path); return
-	var parsed = JSON.parse_string(text)
-	if parsed == null or not (parsed is Dictionary):
-		push_error("Invalid replay JSON (expected object) in %s" % path); return
-	if not parsed.has("type") or not parsed.has("size") or not parsed.has("events"):
-		push_error("Replay missing keys (type/size/events) in %s" % path); return
-
-	var type: String = str(parsed["type"])
-	var size: int = int(parsed["size"])
-	var events: Array = parsed["events"]
-	replay_moves(0.3, type, size, events)
-
-func _ensure_replay_dir() -> void:
-	if not DirAccess.dir_exists_absolute(REPLAY_DIR):
-		DirAccess.make_dir_recursive_absolute(REPLAY_DIR)
-
-func _ready() -> void:
-	# Setup a timer for autoplay
-	autoplay_timer = Timer.new()
-	autoplay_timer.wait_time = 0.5 # Half a second between moves
-	autoplay_timer.timeout.connect(_on_autoplay_tick)
-	add_child(autoplay_timer)
-	
-	_ensure_replay_dir()
-	
-	save_dialog.access = FileDialog.ACCESS_FILESYSTEM
-	save_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
-	save_dialog.current_dir = ProjectSettings.globalize_path(REPLAY_DIR)
-	save_dialog.current_file = "replay.json"
-	save_dialog.add_filter("*.json", "Replay files")
-	save_dialog.file_selected.connect(_on_save_path_chosen)
-
-	load_dialog.access = FileDialog.ACCESS_FILESYSTEM
-	load_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	load_dialog.current_dir = ProjectSettings.globalize_path(REPLAY_DIR)
-	load_dialog.add_filter("*.json", "Replay files")
-	load_dialog.file_selected.connect(_on_load_path_chosen)
-	
+	replay_manager.end_suppress()
