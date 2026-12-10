@@ -13,6 +13,7 @@ extends Control
 @onready var replay_manager: ReplayManager = $"../Replay_Manager"
 @export var button_size := Vector2(32, 32)
 @export var spacing := Vector2(8, 8)
+@export var sporadic_interval := 7.0
 
 var buttons: Dictionary = {}
 var default_size = 5
@@ -22,15 +23,9 @@ var highlighted: Array[Vector2i] = []
 # (-100,-100) = nothing on the board selected will need to be bigger if board size has it
 var selected := Vector2i(-100, -100)   
 var _sporadic_active := false
-var _sporadic_timer: Timer
-var autoplay_timer: Timer
+var _autoplay_active := false
 
 func _ready() -> void:
-	autoplay_timer = Timer.new()
-	autoplay_timer.wait_time = 0.5
-	autoplay_timer.timeout.connect(_on_autoplay_tick)
-	add_child(autoplay_timer)
-
 	replay_manager.replay_requested.connect(_on_replay_requested)
 
 func _on_replay_requested(delay: float, type: String, size: int, events: Array) -> void:
@@ -41,36 +36,70 @@ func make_board(cells: Array[Vector2i], size: int, layout: String = 'rect') -> v
 	delete_board()
 	model.setup(cells, layout == "hex")
 	
+	var centers: Array[Vector2] = []
 	for cell in cells:
-		# 0. Initialize new button
-		var btn = Button.new()
+		var pos = BoardShapes.hex_to_pixel(cell.x, cell.y, button_size) if layout == "hex" \
+				  else BoardShapes.rect_to_pixel(cell.x, cell.y, button_size, spacing)
+		centers.append(pos)
 		
-		# 1. Calculate Position
-		var pos = BoardShapes.hex_to_pixel(cell.x, cell.y, button_size) if layout == "hex" else BoardShapes.rect_to_pixel(cell.x, cell.y, button_size, spacing)
-		btn.position = pos - button_size / 2.0
+	var min_pos := Vector2(INF, INF)
+	var max_pos := Vector2(-INF, -INF)
+	for p in centers:
+		min_pos.x = min(min_pos.x, p.x)
+		min_pos.y = min(min_pos.y, p.y)
+		max_pos.x = max(max_pos.x, p.x)
+		max_pos.y = max(max_pos.y, p.y)
 		
-		# 2. Setup Visuals
-		btn.name = "Cell_%d_%d" % [cell.x + 100, cell.y + 100] # +100 offset for negative hex coords
+	var board_px_size := (max_pos - min_pos) + button_size
+	var offset := (self.size - board_px_size) / 2.0
+		
+	for i in cells.size():
+		var cell := cells[i]
+		var btn := Button.new()
+		btn.position = (centers[i] - min_pos) + offset - button_size / 2.0
+		btn.name = "Cell_%d_%d" % [cell.x + 100, cell.y + 100]
 		btn.toggle_mode = true
 		btn.custom_minimum_size = button_size
 		add_child(btn)
 		buttons[cell] = btn
 		btn.toggled.connect(_on_cell_clicked.bind(cell.x, cell.y))
-		
-		# 3. Apply Initial Color
 		update_cell_visual(cell)
 		
-	# sets the center cell/button as empty
-	# hexagonal positioning 
+	# setting the
 	if model.is_hex:
-		model.set_empty(Vector2i(0,0))
-		set_cell_color(Vector2i(0,0), Color.WHITE)
-		print_cell(Vector2i(0,0))
+		model.set_empty(Vector2i(0, 0))
+		set_cell_color(Vector2i(0, 0), Color.WHITE)
+		print_cell(Vector2i(0, 0))
 	else:
-	# rectangular positioning
-		set_cell_color(Vector2i(size/2, size/2), Color.WHITE)
-		model.set_empty(Vector2i(size/2, size/2))
-		print_cell(Vector2i(size/2, size/2))
+		set_cell_color(Vector2i(size / 2, size / 2), Color.WHITE)
+		model.set_empty(Vector2i(size / 2, size / 2))
+		print_cell(Vector2i(size / 2, size / 2))
+
+func _board_center(cells: Array[Vector2i]) -> Vector2i:
+	if cells.is_empty():
+		return Vector2i.ZERO
+	var min_x := cells[0].x
+	var max_x := cells[0].x
+	var min_y := cells[0].y
+	var max_y := cells[0].y
+	
+	for c in cells:
+		min_x = min(min_x, c.x)
+		max_x = max(max_x, c.x)
+		min_y = min(min_y, c.y)
+		max_y = max(max_y, c.y)
+	var mid := Vector2i((min_x + max_x) / 2, (min_y + max_y) / 2)
+	if cells.has(mid):
+		return mid
+		
+	var adjacent = [-1, 0, 1]
+	for dx in adjacent:
+		for dy in adjacent:
+			var cand := mid + Vector2i(dx, dy)
+			if cells.has(cand):
+				return cand
+				
+	return cells[0]
 
 # interfaces with the drop down menu on control.gd/the GUI script
 func _choose_board(type, size) -> void:
@@ -193,7 +222,6 @@ func _apply_move(move: Array) -> void:
 
 func new_game(type: String, size: int) -> void:
 	replay_manager.event_history.clear()
-	delete_board()
 	_choose_board(type, size)
 
 func play_again(type: String, size: int):
@@ -203,32 +231,38 @@ func play_again(type: String, size: int):
 	new_game(type, size)
 
 func start_autoplay() -> void:
-	autoplay_timer.start()
+	if _autoplay_active:
+		return                  # already running — don't start a second loop
+	_autoplay_active = true
+	_autoplay_loop()            # fire-and-forget coroutine
 
 func stop_autoplay() -> void:
-	autoplay_timer.stop()
+	_autoplay_active = false
 
-func _on_autoplay_tick() -> void:
-	var moves := model.legal_moves()
-	if moves.is_empty():
-		_handle_game_over()
-		return
-	var move = moves.pick_random()
-	_apply_move(move)
-	
-	# 3. Reset the toggles that _apply_move doesn't already reset.
-	_reset_toggle(move[0])
-	_reset_toggle(move[1])
+func _autoplay_loop() -> void:
+	while _autoplay_active:
+		var moves := model.legal_moves()
+		if moves.is_empty():
+			_handle_game_over()
+			return
+		var move = moves.pick_random()
+		_apply_move(move)
+		
+		# 3. Reset the toggles that _apply_move doesn't already reset.
+		_reset_toggle(move[0])
+		_reset_toggle(move[1])
+		var d := replay_manager.get_playback_delay()
+		await get_tree().create_timer(d).timeout
 
 func get_button(cell: Vector2i) -> Button:
 	return buttons.get(cell)
 
 func _handle_game_over() -> void:
 	if model.is_game_over():
-		autoplay_timer.stop()
+		stop_autoplay()
 		game_over_panel.show()
-		autoplay_button.button_pressed = false
-		rand_spor_button.button_pressed = false
+		autoplay_button.set_pressed_no_signal(false)
+		rand_spor_button.set_pressed_no_signal(false)
 		peg_label.text = "%d pegs left" % [model.count_pegs()]
 
 func _reset_toggle(cell: Vector2i) -> void:
@@ -251,26 +285,23 @@ func randomize_board(probability: int) -> void:
 		update_cell_visual(cell)
 
 func randomize_sporadically(toggled: bool) -> void:
-	randomize_board(30)
 	_sporadic_active = toggled
-	if toggled:
-		if _sporadic_timer == null:
-			_sporadic_timer = Timer.new()
-			_sporadic_timer.wait_time = base_control.timer
-			_sporadic_timer.timeout.connect(_on_sporadic_tick)
-			add_child(_sporadic_timer)
-		_sporadic_timer.start()
-	else:
-		if _sporadic_timer: _sporadic_timer.stop()
-
-func _on_sporadic_tick() -> void:
-	if not _sporadic_active: return
-	if model.is_game_over():
+	if toggled and not _sporadic_active:
+		_sporadic_active = true
+		_sporadic_loop()
+	elif not toggled:
 		_sporadic_active = false
-		rand_spor_button.set_pressed_no_signal(false)
-		_handle_game_over()
-		return
-	randomize_board(30)
+
+func _sporadic_loop() -> void:
+	while _sporadic_active:
+		randomize_board(30)
+		if model.is_game_over():
+			_sporadic_active = false
+			rand_spor_button.set_pressed_no_signal(false)
+			_handle_game_over()
+			return
+		var d := replay_manager.get_playback_delay()
+		await get_tree().create_timer(d).timeout
 	
 func replay_events(delay: float, type: String, size: int, events: Array) -> void:
 	game_over_panel.hide()
@@ -298,5 +329,6 @@ func replay_events(delay: float, type: String, size: int, events: Array) -> void
 				push_warning("Unknown replay event: %s" % str(ev))
 		_handle_game_over()
 		playback_button.text = "Playback"
-		await get_tree().create_timer(delay).timeout
+		var d := replay_manager.get_playback_delay()
+		await get_tree().create_timer(d).timeout
 	replay_manager.end_suppress()

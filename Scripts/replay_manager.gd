@@ -10,6 +10,7 @@ var event_history: Array = []
 var _suppress_history : bool = false
 const REPLAY_DIR := "user://Saved_Plays"
 const REPLAY_DELAY := 0.3
+var _playback_delay := REPLAY_DELAY
 
 func _ready() -> void:
 	if save_dialog:
@@ -68,7 +69,6 @@ func _on_save_path_chosen(path: String) -> void:
 	f.close()
 	print("Saved replay (%d events) to %s" % [event_history.size(), path])
 
-
 func load_replay() -> void:
 	load_dialog.popup_centered()
 
@@ -84,4 +84,10 @@ func _on_load_path_chosen(path: String) -> void:
 	var type: String = str(parsed["type"])
 	var size: int = int(parsed["size"])
 	var events: Array = parsed["events"]
-	replay_requested.emit(REPLAY_DELAY, type, size, events)
+	replay_requested.emit(_playback_delay, type, size, events)
+
+func get_playback_delay() -> float:
+	return _playback_delay
+	
+func set_playback_delay(seconds: float) -> void:
+	_playback_delay = max(seconds, 0.01)   # guard against 0 / negative
