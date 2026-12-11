@@ -5,15 +5,13 @@ extends Control
 @onready var play_again_button = $"../GameOverPanel/Play_again"
 @onready var peg_label = $"../GameOverPanel/Pegs"
 @onready var playback_button = $"../Playback"
-@onready var save_dialog = $"../SaveDialog"
-@onready var load_dialog = $"../LoadDialog"
 @onready var base_control = $".."
 @onready var delay = $"../Replay_Manager/Delay"
 @onready var rand_spor_button = $"../Rand_Spor"
 @onready var replay_manager: ReplayManager = $"../Replay_Manager"
 @export var button_size := Vector2(32, 32)
 @export var spacing := Vector2(8, 8)
-@export var sporadic_interval := 7.0
+@export var sporadic_interval := 1.0
 
 var buttons: Dictionary = {}
 var default_size = 5
@@ -23,7 +21,9 @@ var highlighted: Array[Vector2i] = []
 # (-100,-100) = nothing on the board selected will need to be bigger if board size has it
 var selected := Vector2i(-100, -100)   
 var _sporadic_active := false
+var _random_interval := 1.0
 var _autoplay_active := false
+var _autoplay_interval : float = 1.0
 
 func _ready() -> void:
 	replay_manager.replay_requested.connect(_on_replay_requested)
@@ -251,7 +251,7 @@ func _autoplay_loop() -> void:
 		# 3. Reset the toggles that _apply_move doesn't already reset.
 		_reset_toggle(move[0])
 		_reset_toggle(move[1])
-		var d := replay_manager.get_playback_delay()
+		var d := _get_autoplay_interval()
 		await get_tree().create_timer(d).timeout
 
 func get_button(cell: Vector2i) -> Button:
@@ -261,6 +261,8 @@ func _handle_game_over() -> void:
 	if model.is_game_over():
 		stop_autoplay()
 		game_over_panel.show()
+		_sporadic_active = false
+		_autoplay_active = false
 		autoplay_button.set_pressed_no_signal(false)
 		rand_spor_button.set_pressed_no_signal(false)
 		peg_label.text = "%d pegs left" % [model.count_pegs()]
@@ -285,7 +287,6 @@ func randomize_board(probability: int) -> void:
 		update_cell_visual(cell)
 
 func randomize_sporadically(toggled: bool) -> void:
-	_sporadic_active = toggled
 	if toggled and not _sporadic_active:
 		_sporadic_active = true
 		_sporadic_loop()
@@ -295,12 +296,8 @@ func randomize_sporadically(toggled: bool) -> void:
 func _sporadic_loop() -> void:
 	while _sporadic_active:
 		randomize_board(30)
-		if model.is_game_over():
-			_sporadic_active = false
-			rand_spor_button.set_pressed_no_signal(false)
-			_handle_game_over()
-			return
-		var d := replay_manager.get_playback_delay()
+		_handle_game_over()
+		var d := _get_random_interval()
 		await get_tree().create_timer(d).timeout
 	
 func replay_events(delay: float, type: String, size: int, events: Array) -> void:
@@ -332,3 +329,15 @@ func replay_events(delay: float, type: String, size: int, events: Array) -> void
 		var d := replay_manager.get_playback_delay()
 		await get_tree().create_timer(d).timeout
 	replay_manager.end_suppress()
+	
+func _get_autoplay_interval() -> float:
+	return _autoplay_interval
+
+func _set_autoplay_interval(seconds: float) -> void:
+	_autoplay_interval = seconds
+	
+func _get_random_interval() -> float:
+	return _random_interval
+
+func _set_random_interval(seconds: float) -> void:
+	_random_interval = seconds

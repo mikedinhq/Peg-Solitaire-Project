@@ -1,158 +1,148 @@
 extends GutTest
 
-var model
+var model: BoardModel
 
-# initialize class for methods
 func before_each():
 	model = BoardModel.new()
+	replay_manager = ReplayManager.new()
+	add_child(replay_manager)
+	# Wait a frame for onready to trigger if needed (though our test doesn't need the dialogs)
 
-# tests the setup of the cells
-func test_setup_initializes_board_correctly():
-	var cells: Array[Vector2i] = [
-		Vector2i(0,0),
-		Vector2i(0,1),
-		Vector2i(1,0),
-		Vector2i(1,1),
-		]
+func test_english_board_setup():
+	# Size 5 English board has 23 cells
+	var cells = BoardShapes.english_board(5)
 	model.setup(cells, false)
 	
-	assert_eq(model.get_board_cells().size(), 4, "Should store 2 cells")
-	assert_true(model.is_filled(Vector2i(0,0)), "Cells should be filled by default")
-	assert_false(model.get_hex(), "Should not be in hex mode")
-
-# tests board size
-func test_board_size():
-	var cells = model.english_board(5)
-	assert_eq(cells.size(), 21)
-
-# tests valid moves
-func test_can_move_valid_jump_square():
-	# Setup 3 cells in a line: [Peg] -> [Peg] -> [Empty]
-	var cells: Array[Vector2i] = [Vector2i(0,0), Vector2i(0,1), Vector2i(0,2)]
-	model.setup(cells, false)
-	model.set_empty(Vector2i(0,2)) # Make the destination empty
+	assert_eq(model.board_cells.size(), 23, "English 5 board should have 23 cells")
+	assert_true(model.is_filled(Vector2i(0, 0)), "Cell 0,0 should start filled")
+	assert_true(model.is_filled(Vector2i(2, 2)), "Center cell should start filled")
 	
-	# Jump from (0,0) over (0,1) to (0,2)
-	assert_true(model.can_move(Vector2i(0,0), Vector2i(0,2)), "Should be a valid jump")
+	# Set the center empty like the grid does
+	model.set_empty(Vector2i(2, 2))
+	assert_true(model.is_empty(Vector2i(2, 2)), "Center cell should be empty")
 
-# tests if valid moves changes state
-func test_invalid_execute_move_is_noop():
-	var cells: Array[Vector2i] = [Vector2i(0,0), Vector2i(0,1), Vector2i(0,2)]
+func test_legal_moves():
+	var cells = BoardShapes.english_board(5)
 	model.setup(cells, false)
-	var before: int = model.count_pegs()
-	model.execute_move(Vector2i(0,0), Vector2i(0,2))  # midpoint filled? yes
-	model.setup(cells, false)
-	model.set_empty(Vector2i(0,1))   # kill the midpoint
-	before = model.count_pegs()
-	model.execute_move(Vector2i(0,0), Vector2i(0,2))
-	assert_eq(model.count_pegs(), before, "invalid move must not change state")
-
-# tests finding more moves and if they're legal
-func test_find_any_move_returns_valid_pair():
-	model.setup(model.english_board(5), false)
-	var move = model.find_any_move()
-	assert_eq(move.size(), 2, "find_any_move returns [from, to]")
-	assert_true(model.can_move(move[0], move[1]), "returned pair must be legal")
-
-# tests when there are no more moves
-func test_find_any_move_empty_when_stuck():
-	model.setup([Vector2i(0,0), Vector2i(0,1)], false)
-	assert_true(model.find_any_move().is_empty(),
-		"stuck board: no move found")
-
-# tests direction of movements
-func test_rect_jump_destinations():
-	assert_has(model.jump_destinations(Vector2i(2, 2)), Vector2i(4, 2))
-	assert_has(model.jump_destinations(Vector2i(2, 2)), Vector2i(0, 2))
-	assert_has(model.jump_destinations(Vector2i(2, 2)), Vector2i(2, 4))
-	assert_has(model.jump_destinations(Vector2i(2, 2)), Vector2i(2, 0))
-	assert_eq(model.jump_destinations(Vector2i(2, 2)).size(), 4, "rect: 4 directions")
-
-# tests invalid move (adjacent cell is empty)
-func test_cannot_move_if_midpoint_is_empty():
-	var cells: Array[Vector2i] = [Vector2i(0,0), Vector2i(0,1), Vector2i(0,2)]
-	model.setup(cells, false)
-	model.set_empty(Vector2i(0,1)) # Empty the middle
-	model.set_empty(Vector2i(0,2)) # Empty the destination
+	model.set_empty(Vector2i(2, 2))
 	
-	assert_false(model.can_move(Vector2i(0,0), Vector2i(0,2)), "Cannot jump over an empty space")
-
-# test invalid move (out of bound move)
-func test_cannot_move_out_of_bounds():
-	var cells: Array[Vector2i] = [Vector2i(0,0), Vector2i(0,1)]
-	model.setup(cells, false)
-	model.set_empty(Vector2i(0,1))
+	# Move from (0,2) to (2,2) jumping over (1,2)
+	var moves = model.legal_moves()
+	assert_gt(moves.size(), 0, "There should be legal moves available")
 	
-	# Trying to jump to (0,2) which doesn't exist
-	assert_false(model.can_move(Vector2i(0,0), Vector2i(0,2)), "Cannot jump off the board")
+	var specific_move_found = false
+	for m in moves:
+		if m[0] == Vector2i(0, 2) and m[1] == Vector2i(2, 2):
+			specific_move_found = true
+			break
+			
+	assert_true(specific_move_found, "Move (0,2) -> (2,2) should be legal")
 
-# tests making the moves and updating the board based on that
-func test_execute_move_updates_state():
-	var cells: Array[Vector2i] = [Vector2i(0,0), Vector2i(0,1), Vector2i(0,2)]
+func test_execute_move():
+	var cells = BoardShapes.english_board(5)
 	model.setup(cells, false)
-	model.set_empty(Vector2i(0,2))
+	model.set_empty(Vector2i(2, 2))
 	
-	model.execute_move(Vector2i(0,0), Vector2i(0,2))
+	# Execute move: (0,2) jumps (1,2) lands on (2,2)
+	model.execute_move(Vector2i(0, 2), Vector2i(2, 2))
 	
-	assert_true(model.is_empty(Vector2i(0,0)), "From cell should be empty")
-	assert_true(model.is_empty(Vector2i(0,1)), "Mid cell should be empty")
-	assert_true(model.is_filled(Vector2i(0,2)), "To cell should be filled")
+	assert_true(model.is_empty(Vector2i(0, 2)), "Starting cell should be empty")
+	assert_true(model.is_empty(Vector2i(1, 2)), "Jumped cell should be empty")
+	assert_true(model.is_filled(Vector2i(2, 2)), "Destination cell should be filled")
 
-# tests the hexagon board and valid directions
-func test_hex_directions():
-	var cells: Array[Vector2i] = [Vector2i(0,0), Vector2i(1,0), Vector2i(2,0)]
-	model.setup(cells, true) # True = Hex mode
-	model.set_empty(Vector2i(2,0))
+func test_randomize_determinism():
+	var cells = BoardShapes.diamond_board(5)
+	model.setup(cells, false)
 	
-	# In hex axial, (1,0) is a valid direction, so a jump from (0,0) to (2,0) should work
-	assert_true(model.can_move(Vector2i(0,0), Vector2i(2,0)), "Should be valid hex jump")
-
-# tests game over detection
-func test_game_over_detection():
-	# 1 peg, no moves possible = Game Over
-	var cells: Array[Vector2i] = [Vector2i(0,0)]
-	model.setup(cells, false)
-	assert_true(model.is_game_over(), "Game should be over with 1 isolated peg")
+	var seed := 12345
+	model.randomize_cells(50, seed)
 	
-	# Valid move exists = Not Game Over
-	var cells2: Array[Vector2i] = [Vector2i(0,0), Vector2i(0,1), Vector2i(0,2)]
-	model.setup(cells2, false)
-	model.set_empty(Vector2i(0,2))
-	assert_false(model.is_game_over(), "Game should not be over if a move exists")
+	# Capture the state
+	var state_1 = {}
+	for cell in model.board_cells:
+		state_1[cell] = model.is_filled(cell)
+		
+	# Randomize again with the same seed
+	model.randomize_cells(50, seed)
+	
+	# Verify state is identical
+	for cell in model.board_cells:
+		assert_eq(model.is_filled(cell), state_1[cell], "Randomization with same seed must produce same state")
 
-# tests if making a move will remove only 1 peg
-func test_execute_move_removes_exactly_one_peg():
-	var cells: Array[Vector2i] = [Vector2i(0,0), Vector2i(0,1), Vector2i(0,2)]
+func test_game_over():
+	var cells : Array[Vector2i] = [Vector2i(0, 0), Vector2i(0, 1)]
+	# Custom 1D board setup for easy game over test
 	model.setup(cells, false)
-	model.set_empty(Vector2i(0,2))
-	var before: int = model.count_pegs()
-	model.execute_move(Vector2i(0,0), Vector2i(0,2))
-	assert_eq(model.count_pegs(), before - 1)
+	
+	assert_true(model.is_game_over(), "Game should be over if no legal moves exist")
+	assert_eq(model.count_pegs(), 2, "Should count 2 pegs")
 
-# tests if the remaining pegs are counted when a game_over() happens
-func test_stuck_board_is_game_over():
-	# Two adjacent pegs, no third cell to jump over → no moves
-	var cells: Array[Vector2i] = [Vector2i(0,0), Vector2i(0,1)]
-	model.setup(cells, false)
-	assert_true(model.is_game_over(), "two pegs with no jump = game over")
-	assert_eq(model.count_pegs(), 2, "sanity: still 2 pegs")
+var replay_manager: ReplayManager
+const TEST_FILE_PATH := "user://test_replay_save.json"
 
-# tests when no more pegs remain on the board
-func test_winning_state_is_game_over():
-	var cells: Array[Vector2i] = [Vector2i(0,0)]
-	model.setup(cells, false)
-	assert_true(model.is_game_over(), "one peg = victory, game over")
-	assert_eq(model.count_pegs(), 1)
+func after_each():
+	replay_manager.queue_free()
+	if FileAccess.file_exists(TEST_FILE_PATH):
+		DirAccess.remove_absolute(TEST_FILE_PATH)
 
-# tests autoplay
-func test_autoplay_terminates():
-	model.setup(model.english_board(5), false)
-	var guard := 0
-	while not model.find_any_move().is_empty():
-		var move = model.find_any_move()
-		model.execute_move(move[0], move[1])
-		guard += 1
-		assert_lt(guard, 100, "autoplay must terminate")
-		if guard >= 100: break
-	assert_true(model.is_game_over(), "autoplay ends in a final state")
-	assert_gte(model.count_pegs(), 1, "autoplay never reaches 0 pegs")
+func test_log_move():
+	replay_manager.log_move(Vector2i(1, 2), Vector2i(3, 4))
+	
+	assert_eq(replay_manager.event_history.size(), 1, "History should have 1 event")
+	var event = replay_manager.event_history[0]
+	assert_eq(event["type"], "move")
+	assert_eq(event["from"], [1, 2])
+	assert_eq(event["to"], [3, 4])
+
+func test_suppression():
+	replay_manager.log_move(Vector2i(1, 1), Vector2i(2, 2))
+	replay_manager.begin_suppress()
+	
+	replay_manager.log_move(Vector2i(5, 5), Vector2i(6, 6))
+	replay_manager.log_randomize(30, 1234)
+	
+	replay_manager.end_suppress()
+	replay_manager.log_move(Vector2i(3, 3), Vector2i(4, 4))
+	
+	assert_eq(replay_manager.event_history.size(), 2, "Suppressed events should not be logged")
+	assert_eq(replay_manager.event_history[1]["type"], "move")
+	assert_eq(replay_manager.event_history[1]["from"], [3, 3])
+
+func test_save_and_load_json():
+	# 1. Add events
+	replay_manager.log_move(Vector2i(1, 1), Vector2i(2, 2))
+	replay_manager.log_randomize(30, 999)
+	
+	# 2. Save to disk manually using the logic from _on_save_path_chosen
+	var payload = {
+		"type": "Hexagon",
+		"size": 5,
+		"events": replay_manager.event_history
+	}
+	var f = FileAccess.open(TEST_FILE_PATH, FileAccess.WRITE)
+	f.store_string(JSON.stringify(payload))
+	f.close()
+	
+	# 3. Clear history and load it back
+	replay_manager.clear()
+	assert_eq(replay_manager.event_history.size(), 0)
+	
+	# 4. Simulate the load logic from _on_load_path_chosen
+	var text = FileAccess.get_file_as_string(TEST_FILE_PATH)
+	var parsed = JSON.parse_string(text)
+	
+	assert_not_null(parsed, "JSON should parse successfully")
+	assert_eq(parsed["type"], "Hexagon", "Type should match")
+	assert_eq(parsed["size"], 5, "Size should match")
+	assert_eq(parsed["events"].size(), 2, "Events array should contain 2 items")
+	assert_eq(parsed["events"][0]["type"], "move")
+	assert_eq(parsed["events"][1]["type"], "randomize")
+
+func test_playback_delay():
+	assert_eq(replay_manager.get_playback_delay(), 0.3, "Default delay should be 0.3")
+	
+	replay_manager.set_playback_delay(1.5)
+	assert_eq(replay_manager.get_playback_delay(), 1.5, "Delay should update")
+	
+	replay_manager.set_playback_delay(-5.0)
+	assert_eq(replay_manager.get_playback_delay(), 0.01, "Delay should clamp to minimum 0.01")

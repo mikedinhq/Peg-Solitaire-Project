@@ -3,8 +3,8 @@ class_name ReplayManager
 
 signal replay_requested(delay: float, type: String, size: int, events: Array)
 
-@onready var save_dialog: FileDialog = $"../SaveDialog"
-@onready var load_dialog: FileDialog = $"../LoadDialog"
+var save_dialog: FileDialog = null
+var load_dialog: FileDialog = null
 
 var event_history: Array = []
 var _suppress_history : bool = false
@@ -13,6 +13,17 @@ const REPLAY_DELAY := 0.3
 var _playback_delay := REPLAY_DELAY
 
 func _ready() -> void:
+	if has_node("../SaveDialog"):
+		save_dialog = get_node("../SaveDialog")
+	if has_node("../LoadDialog"):
+		load_dialog = get_node("../LoadDialog")
+	
+	# Safely look for the dialogs only if they exist in the scene tree
+	if has_node("../SaveDialog"):
+		save_dialog = get_node("../SaveDialog")
+	if has_node("../LoadDialog"):
+		load_dialog = get_node("../LoadDialog")
+	
 	if save_dialog:
 		save_dialog.access = FileDialog.ACCESS_FILESYSTEM
 		save_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
