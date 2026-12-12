@@ -1,5 +1,8 @@
 extends Control
 
+@export var button_size := Vector2(32, 32)
+@export var spacing := Vector2(8, 8)
+
 @onready var game_over_panel: Control = $"../GameOverPanel"
 @onready var autoplay_button: Button = $"../Autoplay"
 @onready var play_again_button = $"../GameOverPanel/Play_again"
@@ -9,9 +12,6 @@ extends Control
 @onready var delay = $"../Replay_Manager/Delay"
 @onready var rand_spor_button = $"../Rand_Spor"
 @onready var replay_manager: ReplayManager = $"../Replay_Manager"
-@export var button_size := Vector2(32, 32)
-@export var spacing := Vector2(8, 8)
-@export var sporadic_interval := 1.0
 
 var buttons: Dictionary = {}
 var default_size = 5
@@ -36,12 +36,14 @@ func make_board(cells: Array[Vector2i], size: int, layout: String = 'rect') -> v
 	delete_board()
 	model.setup(cells, layout == "hex")
 	
+	# calculate button position
 	var centers: Array[Vector2] = []
 	for cell in cells:
 		var pos = BoardShapes.hex_to_pixel(cell.x, cell.y, button_size) if layout == "hex" \
 				  else BoardShapes.rect_to_pixel(cell.x, cell.y, button_size, spacing)
 		centers.append(pos)
-		
+	
+	# calculate position of the vectors
 	var min_pos := Vector2(INF, INF)
 	var max_pos := Vector2(-INF, -INF)
 	for p in centers:
@@ -50,9 +52,11 @@ func make_board(cells: Array[Vector2i], size: int, layout: String = 'rect') -> v
 		max_pos.x = max(max_pos.x, p.x)
 		max_pos.y = max(max_pos.y, p.y)
 		
+	# offsets buttons
 	var board_px_size := (max_pos - min_pos) + button_size
 	var offset := (self.size - board_px_size) / 2.0
 		
+	# sets up each button
 	for i in cells.size():
 		var cell := cells[i]
 		var btn := Button.new()
@@ -65,7 +69,7 @@ func make_board(cells: Array[Vector2i], size: int, layout: String = 'rect') -> v
 		btn.toggled.connect(_on_cell_clicked.bind(cell.x, cell.y))
 		update_cell_visual(cell)
 		
-	# setting the
+	# finishing touch with empty center
 	if model.is_hex:
 		model.set_empty(Vector2i(0, 0))
 		set_cell_color(Vector2i(0, 0), Color.WHITE)
@@ -75,6 +79,7 @@ func make_board(cells: Array[Vector2i], size: int, layout: String = 'rect') -> v
 		model.set_empty(Vector2i(size / 2, size / 2))
 		print_cell(Vector2i(size / 2, size / 2))
 
+# find center position to set up board
 func _board_center(cells: Array[Vector2i]) -> Vector2i:
 	if cells.is_empty():
 		return Vector2i.ZERO
@@ -150,6 +155,7 @@ func get_cell_color(cell: Vector2i) -> Color:
 	var style = btn.get_theme_stylebox("normal") as StyleBoxFlat
 	return style.bg_color if style else Color.TRANSPARENT
 
+# prints cell status in console
 func print_cell(cell: Vector2i) -> void:
 	if not model.is_valid(cell):
 		print("Cell ", cell, " : INVALID (not on board)")
@@ -159,16 +165,19 @@ func print_cell(cell: Vector2i) -> void:
 	else:
 		print("Cell ", cell, " : FILLED")
 
+# refreshes appropriate color to the cells 
 func clear_highlights() -> void:
 	for cell in highlighted:
 		update_cell_visual(cell)
 	highlighted.clear()
 
+# refreshes highlights of valid targets whenever clicking on a different peg
 func refresh_highlights() -> void:
 	for to in valid_targets:
 		set_cell_color(to, Color.GREEN)
 		highlighted.append(to)
 
+# shows highlights when clicking a valid peg
 func show_moves(from: Vector2i) -> void:
 	clear_highlights()
 	valid_targets.clear()
@@ -177,14 +186,17 @@ func show_moves(from: Vector2i) -> void:
 			valid_targets.append(move[1])
 	refresh_highlights()
 
+# checks for valid targets
 func is_valid_target(cell: Vector2i) -> bool:
 	return cell in valid_targets
 
+# helper to clear previous valid targets
 func clear_selection() -> void:
 	clear_highlights()
 	valid_targets.clear()
 	selected = Vector2i(-100, -100)
 
+# called when clicking on a cell
 func _on_cell_clicked(toggled_on: bool, row: int, col: int) -> void:
 	var cell := Vector2i(row, col)
 
@@ -205,6 +217,7 @@ func _on_cell_clicked(toggled_on: bool, row: int, col: int) -> void:
 		clear_selection()
 		_reset_toggle(cell)
 
+# executing a valid move
 func _apply_move(move: Array) -> void:
 	var from_cell: Vector2i = move[0]
 	var to_cell: Vector2i = move[1]
@@ -220,10 +233,12 @@ func _apply_move(move: Array) -> void:
 			"to": [to_cell.x, to_cell.y],
 		})
 
+# called when the new game button is pressed
 func new_game(type: String, size: int) -> void:
 	replay_manager.event_history.clear()
 	_choose_board(type, size)
 
+# called when the play again button is pressed
 func play_again(type: String, size: int):
 	play_again_button.set_pressed_no_signal(false)
 	rand_spor_button.set_pressed_no_signal(false)
@@ -254,9 +269,11 @@ func _autoplay_loop() -> void:
 		var d := _get_autoplay_interval()
 		await get_tree().create_timer(d).timeout
 
+# returns button object
 func get_button(cell: Vector2i) -> Button:
 	return buttons.get(cell)
 
+# handler for game over
 func _handle_game_over() -> void:
 	if model.is_game_over():
 		stop_autoplay()
@@ -270,7 +287,6 @@ func _handle_game_over() -> void:
 func _reset_toggle(cell: Vector2i) -> void:
 	var btn = get_button(cell)
 	if btn: btn.set_pressed_no_signal(false)
-
 
 # in randomize_board:
 func randomize_board(probability: int) -> void:
@@ -286,6 +302,7 @@ func randomize_board(probability: int) -> void:
 	for cell in model.get_board_cells():
 		update_cell_visual(cell)
 
+# starts/stops the randomizer loop
 func randomize_sporadically(toggled: bool) -> void:
 	if toggled and not _sporadic_active:
 		_sporadic_active = true
@@ -293,13 +310,15 @@ func randomize_sporadically(toggled: bool) -> void:
 	elif not toggled:
 		_sporadic_active = false
 
+# main randomizer loop
 func _sporadic_loop() -> void:
 	while _sporadic_active:
 		randomize_board(30)
 		_handle_game_over()
 		var d := _get_random_interval()
 		await get_tree().create_timer(d).timeout
-	
+
+# replays recorded events including the randomized events
 func replay_events(delay: float, type: String, size: int, events: Array) -> void:
 	game_over_panel.hide()
 	playback_button.text = "Playing back..."
@@ -329,15 +348,16 @@ func replay_events(delay: float, type: String, size: int, events: Array) -> void
 		var d := replay_manager.get_playback_delay()
 		await get_tree().create_timer(d).timeout
 	replay_manager.end_suppress()
-	
+
+# getters and setters for the 
 func _get_autoplay_interval() -> float:
 	return _autoplay_interval
 
+func _get_random_interval() -> float:
+	return _random_interval
+	
 func _set_autoplay_interval(seconds: float) -> void:
 	_autoplay_interval = seconds
 	
-func _get_random_interval() -> float:
-	return _random_interval
-
 func _set_random_interval(seconds: float) -> void:
 	_random_interval = seconds

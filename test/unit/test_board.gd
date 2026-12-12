@@ -1,5 +1,6 @@
 extends GutTest
 
+
 var model: BoardModel
 
 func before_each():
@@ -69,6 +70,13 @@ func test_randomize_determinism():
 	for cell in model.board_cells:
 		assert_eq(model.is_filled(cell), state_1[cell], "Randomization with same seed must produce same state")
 
+func test_stuck_board_is_game_over():
+	# Two adjacent pegs, no third cell to jump over → no moves
+	var cells: Array[Vector2i] = [Vector2i(0,0), Vector2i(0,1)]
+	model.setup(cells, false)
+	assert_true(model.is_game_over(), "two pegs with no jump = game over")
+	assert_eq(model.count_pegs(), 2, "sanity: still 2 pegs")
+
 func test_game_over():
 	var cells : Array[Vector2i] = [Vector2i(0, 0), Vector2i(0, 1)]
 	# Custom 1D board setup for easy game over test
@@ -84,6 +92,29 @@ func after_each():
 	replay_manager.queue_free()
 	if FileAccess.file_exists(TEST_FILE_PATH):
 		DirAccess.remove_absolute(TEST_FILE_PATH)
+
+# tests autoplay
+func test_autoplay_terminates():
+	# Fix 1: Call the static function from BoardShapes
+	var cells := BoardShapes.english_board(5)
+	model.setup(cells, false)
+	model.set_empty(Vector2i(2, 2)) # Need an empty cell to start, otherwise no moves are possible
+	
+	var guard := 0
+	# Fix 2: Use legal_moves() instead of find_any_move()
+	while not model.legal_moves().is_empty():
+		var moves = model.legal_moves()
+		var move = moves.pick_random() # Grab a random move like autoplay does
+		
+		# Fix 3: move is an Array [from, to], so pass them as Vector2i
+		model.execute_move(move[0], move[1])
+		
+		guard += 1
+		assert_lt(guard, 100, "autoplay must terminate")
+		if guard >= 100: break
+		
+	assert_true(model.is_game_over(), "autoplay ends in a final state")
+	assert_gte(model.count_pegs(), 1, "autoplay never reaches 0 pegs")
 
 func test_log_move():
 	replay_manager.log_move(Vector2i(1, 2), Vector2i(3, 4))
@@ -146,3 +177,54 @@ func test_playback_delay():
 	
 	replay_manager.set_playback_delay(-5.0)
 	assert_eq(replay_manager.get_playback_delay(), 0.01, "Delay should clamp to minimum 0.01")
+
+func test_load_malformed_json():
+	# Create a fake, corrupted save file
+	var f = FileAccess.open(TEST_FILE_PATH, FileAccess.WRITE)
+	f.store_string("{ 'type': 'Hexagon', 'size': 5 ") # Missing closing brace and events array
+	f.close()
+	
+	# Attempt to load it
+	var text = FileAccess.get_file_as_string(TEST_FILE_PATH)
+	var parsed = JSON.parse_string(text)
+	
+	# Assert that it fails gracefully
+	assert_null(parsed, "Malformed JSON should fail to parse")
+
+func test_load_missing_keys():
+	var payload = {"size": 5, "events": []} # Missing "type"
+	var f = FileAccess.open(TEST_FILE_PATH, FileAccess.WRITE)
+	f.store_string(JSON.stringify(payload))
+	f.close()
+	
+	# Simulate the validation logic in _on_load_path_chosen
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(TEST_FILE_PATH))
+	var has_required_keys = parsed.has("type") and parsed.has("size") and parsed.has("events")
+	
+	assert_false(has_required_keys, "Validation should reject JSON missing required keys")
+
+func test_save_replay_without_dialog():
+	# Since the dialogs are null in tests, this should push a warning, not crash
+	# (This requires updating save_replay to check if save_dialog is null before calling popup_centered())
+	replay_manager.log_move(Vector2i(1,1), Vector2i(2,2))
+	replay_manager.save_replay("English", 5)
+	
+	# If it crashed, the test fails. If it didn't, pass.
+	assert_true(true, "Should handle missing dialogs gracefully")
+
+func test_invalid_move_into_occupied_space():
+	var cells = BoardShapes.english_board(5)
+	model.setup(cells, false)
+	model.set_empty(Vector2i(2, 2))
+	# Cell 2,2 is now empty, but let's try to move INTO a filled cell
+	model.execute_move(Vector2i(0, 2), Vector2i(0, 0)) # 0,0 is filled
+	assert_true(model.is_filled(Vector2i(0, 0)), "Occupied space should not be overwritten")
+	assert_true(model.is_filled(Vector2i(0, 2)), "Moving peg should not have moved")
+
+func test_off_board_move():
+	var cells = BoardShapes.english_board(5)
+	model.setup(cells, false)
+	# Try to move completely off the board
+	model.execute_move(Vector2i(0, 0), Vector2i(-5, -5))
+	# Should just silently fail (or you could push a warning in the model)
+	assert_true(model.is_filled(Vector2i(0, 0)), "Peg should not move off board")

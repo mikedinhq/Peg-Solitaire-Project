@@ -1,8 +1,10 @@
 class_name BoardShapes
 
+# rectangular positions for buttons in english and diamond boards
 static func rect_to_pixel(row: int, col: int, btn_size: Vector2, spacing: Vector2) -> Vector2:
 	return Vector2(	col * (btn_size.x + spacing.x), row * (btn_size.y + spacing.y))
 
+# spaces and positions button in hexagonal board correctly
 static func hex_to_pixel(q: int, r: int, btn_size: Vector2) -> Vector2:
 	var size = btn_size.x / sqrt(3.0)
 	return Vector2(
@@ -10,6 +12,7 @@ static func hex_to_pixel(q: int, r: int, btn_size: Vector2) -> Vector2:
 		size * 2 * r
 	)
 
+# diamond shaped board
 static func diamond_board(diameter: int) -> Array[Vector2i]:
 	diameter /= 2
 	var cells: Array[Vector2i] = []
@@ -20,7 +23,8 @@ static func diamond_board(diameter: int) -> Array[Vector2i]:
 			if abs(r-center) + abs(c-center) <= diameter:
 				cells.append(Vector2i(r, c))
 	return cells
-	
+
+# english shaped board	
 static func english_board(diameter: int) -> Array[Vector2i]:
 	var lower_bound = diameter/3
 	var upper_bound = diameter - (lower_bound)
